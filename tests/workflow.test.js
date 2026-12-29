@@ -136,6 +136,13 @@ test('src/triage-output.js matches inline workflow copy', () => {
   }
 });
 
+test('post job only applies the team label when apply_label is true', () => {
+  const yaml = readWorkflow();
+
+  assert.match(yaml, /APPLY_LABEL: \$\{\{ steps\.extract-info\.outputs\.apply_label \}\}/);
+  assert.match(yaml, /teamLabel !== 'unknown' && process\.env\.APPLY_LABEL === 'true'/);
+});
+
 test('workflow keeps the LLM step read-only without broad non-writer override', () => {
   const yaml = readWorkflow();
 

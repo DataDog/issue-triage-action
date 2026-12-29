@@ -43,9 +43,13 @@ function sanitizeSlack(value) {
     .replace(/<!channel>/g, '')
     .replace(/<!here>/g, '')
     .replace(/<!everyone>/g, '')
+    .replace(/<![^>]*>/g, '')
+    .replace(/<@[A-Za-z0-9][^>]*>/g, '')
+    .replace(/<#[A-Za-z0-9][^>]*>/g, '')
     .replace(/@channel/g, '')
     .replace(/@here/g, '')
     .replace(/@everyone/g, '')
+    .replace(/`/g, '')
     .trim();
 }
 
@@ -124,6 +128,7 @@ function makeFallbackOutputs(fallbackChannel, explanation) {
     team: 'unknown',
     slack: fallbackChannel,
     confidence: 'LOW',
+    apply_label: 'false',
     explanation,
     issue_number: 'unknown',
     issue_title: 'unknown',
@@ -165,10 +170,13 @@ function buildTriageOutputs({
     ? parsed.confidence.toUpperCase()
     : 'LOW';
 
+  const applyLabel = team !== 'unknown' && confidence !== 'LOW';
+
   return {
     team,
     slack,
     confidence,
+    apply_label: applyLabel ? 'true' : 'false',
     explanation: sanitizeExplanation(parsed.explanation),
     issue_number: singleLine(issueDetails.number ?? 'unknown'),
     issue_title: sanitizeSlack(issueDetails.title ?? 'unknown'),

@@ -101,10 +101,14 @@ test('slackMapContainsChannel matches channels with or without leading hash', ()
   assert.equal(slackMapContainsChannel(SLACK_MAP, 'agent'), false);
 });
 
-test('sanitizeSlack removes broadcast mentions', () => {
+test('sanitizeSlack removes broadcast mentions, mention syntax, and backticks', () => {
   assert.equal(
     sanitizeSlack('Notify <!channel> @here and <!everyone> about this'),
     'Notify   and  about this',
+  );
+  assert.equal(
+    sanitizeSlack('Ping <@U12345> <!subteam^S123|@team> <#C123|general> `code` `x`'),
+    'Ping    code x',
   );
 });
 
@@ -128,6 +132,7 @@ test('buildTriageOutputs accepts valid Claude output', () => {
     team: 'team/agent-devx',
     slack: '#agent-devx-ops',
     confidence: 'HIGH',
+    apply_label: 'true',
     explanation: 'Flare ownership maps to agent-devx',
     issue_number: '123',
     issue_title: 'Agent flare fails',
@@ -160,6 +165,22 @@ test('buildTriageOutputs falls back for invalid Slack and confidence values', ()
 
   assert.equal(outputs.slack, 'agent-devx-ops');
   assert.equal(outputs.confidence, 'LOW');
+  assert.equal(outputs.apply_label, 'false');
+});
+
+test('buildTriageOutputs skips label application on LOW confidence', () => {
+  const result = buildTriageOutputs({
+    claudeText: claudeText({ confidence: 'LOW' }),
+    issueDetails: ISSUE,
+    codeownersTexts: [CODEOWNERS],
+    slackMapText: SLACK_MAP,
+    fallbackChannel: 'agent-devx-ops',
+    fallbackTeam: 'agent-devx',
+  });
+
+  assert.equal(result.team, 'team/agent-devx');
+  assert.equal(result.confidence, 'LOW');
+  assert.equal(result.apply_label, 'false');
 });
 
 test('buildTriageOutputs returns safe fallback when artifacts are missing', () => {
@@ -171,6 +192,7 @@ test('buildTriageOutputs returns safe fallback when artifacts are missing', () =
     team: 'unknown',
     slack: 'agent-devx-ops',
     confidence: 'LOW',
+    apply_label: 'false',
     explanation: 'No AI output generated',
     issue_number: 'unknown',
     issue_title: 'unknown',

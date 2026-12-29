@@ -318,9 +318,13 @@ jobs:
               .replace(/<!channel>/g, '')
               .replace(/<!here>/g, '')
               .replace(/<!everyone>/g, '')
+              .replace(/<![^>]*>/g, '')
+              .replace(/<@[A-Za-z0-9][^>]*>/g, '')
+              .replace(/<#[A-Za-z0-9][^>]*>/g, '')
               .replace(/@channel/g, '')
               .replace(/@here/g, '')
               .replace(/@everyone/g, '')
+              .replace(/`/g, '')
               .trim();
           }
 
@@ -399,6 +403,7 @@ jobs:
               team: 'unknown',
               slack: fallbackChannel,
               confidence: 'LOW',
+              apply_label: 'false',
               explanation,
               issue_number: 'unknown',
               issue_title: 'unknown',
@@ -440,10 +445,13 @@ jobs:
               ? parsed.confidence.toUpperCase()
               : 'LOW';
 
+            const applyLabel = team !== 'unknown' && confidence !== 'LOW';
+
             return {
               team,
               slack,
               confidence,
+              apply_label: applyLabel ? 'true' : 'false',
               explanation: sanitizeExplanation(parsed.explanation),
               issue_number: singleLine(issueDetails.number ?? 'unknown'),
               issue_title: sanitizeSlack(issueDetails.title ?? 'unknown'),
@@ -518,10 +526,11 @@ jobs:
         env:
           ISSUE_NUMBER: ${{ steps.extract-info.outputs.issue_number }}
           TEAM: ${{ steps.extract-info.outputs.team }}
+          APPLY_LABEL: ${{ steps.extract-info.outputs.apply_label }}
         with:
           script: |
             const teamLabel = process.env.TEAM;
-            if (teamLabel && teamLabel !== 'unknown') {
+            if (teamLabel && teamLabel !== 'unknown' && process.env.APPLY_LABEL === 'true') {
               await github.rest.issues.addLabels({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -529,6 +538,8 @@ jobs:
                 labels: [teamLabel]
               });
               console.log(`Added team label: ${teamLabel}`);
+            } else if (teamLabel && teamLabel !== 'unknown') {
+              console.log(`Low confidence — no label applied for team: ${teamLabel}`);
             } else {
               console.log("No valid team label found — no label added.");
             }
@@ -543,6 +554,7 @@ jobs:
           TEAM:             ${{ steps.extract-info.outputs.team }}
           SLACK:            ${{ steps.extract-info.outputs.slack }}
           CONFIDENCE:       ${{ steps.extract-info.outputs.confidence }}
+          APPLY_LABEL:      ${{ steps.extract-info.outputs.apply_label }}
           EXPLANATION:      ${{ steps.extract-info.outputs.explanation }}
           ISSUE_TITLE:      "${{ steps.extract-info.outputs.issue_title }}"
           ISSUE_NUMBER:     "${{ steps.extract-info.outputs.issue_number }}"
@@ -560,6 +572,7 @@ jobs:
             const teamName  = process.env.TEAM;
             const channel   = process.env.SLACK;
             const confidence = process.env.CONFIDENCE;
+            const applyLabel = process.env.APPLY_LABEL === 'true';
             const explanation = process.env.EXPLANATION;
 
             console.log(`Processing triage for issue #${issue.number} — Team: ${teamName}`);
@@ -570,13 +583,19 @@ jobs:
               const confidenceEmojis = { HIGH: ':white_check_mark:', MEDIUM: ':warning:', LOW: ':question:' };
               const confidenceEmoji  = confidenceEmojis[confidence] || ':robot_face:';
 
+              const assignmentLine = applyLabel
+                ? `*Auto-assigned* [${confidenceEmoji}] to \`${teamName}\` (Confidence: ${confidence})`
+                : `*Suggested* [${confidenceEmoji}] for \`${teamName}\` (Confidence: ${confidence}) — no label applied automatically`;
+
               let message = `:githubstatus_partial_outage: *Github Community Issue*
                 ${issue.title} <${issue.html_url}|${context.repo.repo}#${issue.number}>
 
-                *Auto-assigned* [${confidenceEmoji}] to \`${teamName}\` (Confidence: ${confidence})
+                ${assignmentLine}
                 *Analysis:* ${explanation}
               `;
-              message += `\nYour team was assigned automatically using :claude: analysis.\nIf the assignment is incorrect, please redirect by updating the \`team/xyz\` label or reaching out to #${process.env.FALLBACK_CHANNEL}.`;
+              message += applyLabel
+                ? `\nYour team was assigned automatically using :claude: analysis.\nIf the assignment is incorrect, please redirect by updating the \`team/xyz\` label or reaching out to #${process.env.FALLBACK_CHANNEL}.`
+                : `\nThis suggestion was produced using :claude: analysis but was not applied as a label due to low confidence.`;
 
               const response = await slack.chat.postMessage({
                 channel,
