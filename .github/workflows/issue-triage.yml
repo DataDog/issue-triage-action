@@ -314,18 +314,18 @@ jobs:
           }
 
           function sanitizeSlack(value) {
-            return singleLine(value)
-              .replace(/<!channel>/g, '')
-              .replace(/<!here>/g, '')
-              .replace(/<!everyone>/g, '')
-              .replace(/<![^>]*>/g, '')
-              .replace(/<@[A-Za-z0-9][^>]*>/g, '')
-              .replace(/<#[A-Za-z0-9][^>]*>/g, '')
-              .replace(/@channel/g, '')
-              .replace(/@here/g, '')
-              .replace(/@everyone/g, '')
-              .replace(/`/g, '')
-              .trim();
+            let result = singleLine(value);
+            let previous;
+            do {
+              previous = result;
+              result = result
+                .replace(/<![^>]*>/g, '')
+                .replace(/<@[A-Za-z0-9][^>]*>/g, '')
+                .replace(/<#[A-Za-z0-9][^>]*>/g, '')
+                .replace(/@(?:channel|here|everyone)/gi, '')
+                .replace(/`/g, '');
+            } while (result !== previous);
+            return result.trim();
           }
 
           function stripLinks(value) {
@@ -583,9 +583,12 @@ jobs:
               const confidenceEmojis = { HIGH: ':white_check_mark:', MEDIUM: ':warning:', LOW: ':question:' };
               const confidenceEmoji  = confidenceEmojis[confidence] || ':robot_face:';
 
+              const isUnknownTeam = !teamName || teamName === 'unknown';
               const assignmentLine = applyLabel
                 ? `*Auto-assigned* [${confidenceEmoji}] to \`${teamName}\` (Confidence: ${confidence})`
-                : `*Suggested* [${confidenceEmoji}] for \`${teamName}\` (Confidence: ${confidence}) — no label applied automatically`;
+                : isUnknownTeam
+                  ? `*Needs manual triage* [${confidenceEmoji}] — no team label applied automatically`
+                  : `*Suggested* [${confidenceEmoji}] for \`${teamName}\` (Confidence: ${confidence}) — no label applied automatically`;
 
               let message = `:githubstatus_partial_outage: *Github Community Issue*
                 ${issue.title} <${issue.html_url}|${context.repo.repo}#${issue.number}>
@@ -595,7 +598,9 @@ jobs:
               `;
               message += applyLabel
                 ? `\nYour team was assigned automatically using :claude: analysis.\nIf the assignment is incorrect, please redirect by updating the \`team/xyz\` label or reaching out to #${process.env.FALLBACK_CHANNEL}.`
-                : `\nThis suggestion was produced using :claude: analysis but was not applied as a label due to low confidence.`;
+                : isUnknownTeam
+                  ? `\nNo valid team could be determined automatically. Please assign a \`team/xyz\` label manually or reach out to #${process.env.FALLBACK_CHANNEL}.`
+                  : `\nThis suggestion was produced using :claude: analysis but was not applied as a label due to low confidence.`;
 
               const response = await slack.chat.postMessage({
                 channel,

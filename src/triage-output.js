@@ -39,18 +39,18 @@ function singleLine(value) {
 }
 
 function sanitizeSlack(value) {
-  return singleLine(value)
-    .replace(/<!channel>/g, '')
-    .replace(/<!here>/g, '')
-    .replace(/<!everyone>/g, '')
-    .replace(/<![^>]*>/g, '')
-    .replace(/<@[A-Za-z0-9][^>]*>/g, '')
-    .replace(/<#[A-Za-z0-9][^>]*>/g, '')
-    .replace(/@channel/g, '')
-    .replace(/@here/g, '')
-    .replace(/@everyone/g, '')
-    .replace(/`/g, '')
-    .trim();
+  let result = singleLine(value);
+  let previous;
+  do {
+    previous = result;
+    result = result
+      .replace(/<![^>]*>/g, '')
+      .replace(/<@[A-Za-z0-9][^>]*>/g, '')
+      .replace(/<#[A-Za-z0-9][^>]*>/g, '')
+      .replace(/@(?:channel|here|everyone)/gi, '')
+      .replace(/`/g, '');
+  } while (result !== previous);
+  return result.trim();
 }
 
 function stripLinks(value) {

@@ -110,6 +110,10 @@ test('sanitizeSlack removes broadcast mentions, mention syntax, and backticks', 
     sanitizeSlack('Ping <@U12345> <!subteam^S123|@team> <#C123|general> `code` `x`'),
     'Ping    code x',
   );
+  assert.equal(
+    sanitizeSlack('Nested <<@U123>!channel> and @CHANNEL @Here'),
+    'Nested  and',
+  );
 });
 
 test('sanitizeExplanation strips links, removes Slack broadcasts, and truncates', () => {
@@ -181,6 +185,21 @@ test('buildTriageOutputs skips label application on LOW confidence', () => {
   assert.equal(result.team, 'team/agent-devx');
   assert.equal(result.confidence, 'LOW');
   assert.equal(result.apply_label, 'false');
+});
+
+test('buildTriageOutputs applies label on MEDIUM confidence', () => {
+  const result = buildTriageOutputs({
+    claudeText: claudeText({ confidence: 'MEDIUM' }),
+    issueDetails: ISSUE,
+    codeownersTexts: [CODEOWNERS],
+    slackMapText: SLACK_MAP,
+    fallbackChannel: 'agent-devx-ops',
+    fallbackTeam: 'agent-devx',
+  });
+
+  assert.equal(result.team, 'team/agent-devx');
+  assert.equal(result.confidence, 'MEDIUM');
+  assert.equal(result.apply_label, 'true');
 });
 
 test('buildTriageOutputs returns safe fallback when artifacts are missing', () => {
