@@ -38,25 +38,82 @@ function singleLine(value) {
   return String(value ?? '').replace(/\r?\n/g, ' ').trim();
 }
 
-function sanitizeSlack(value) {
-  return singleLine(value)
-    .replace(/<!channel>/g, '')
-    .replace(/<!here>/g, '')
-    .replace(/<!everyone>/g, '')
-    .replace(/@channel/g, '')
-    .replace(/@here/g, '')
-    .replace(/@everyone/g, '')
-    .trim();
-}
-
-function stripLinks(value) {
-  return singleLine(value)
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-    .replace(/<[^|>]+\|([^>]+)>/g, '$1');
-}
-
 function sanitizeExplanation(value) {
-  return sanitizeSlack(stripLinks(value)).slice(0, 150);
+  return singleLine(value).slice(0, 150);
+}
+
+function buildSlackMessage({
+  repo,
+  issue,
+  teamName,
+  confidence,
+  applyLabel,
+  explanation,
+  fallbackChannel,
+}) {
+  const confidenceEmojis = { HIGH: ':white_check_mark:', MEDIUM: ':warning:', LOW: ':question:' };
+  const confidenceEmoji = confidenceEmojis[confidence] || ':robot_face:';
+  const isUnknownTeam = !teamName || teamName === 'unknown';
+
+  const assignmentLine = applyLabel
+    ? `*Auto-assigned* [${confidenceEmoji}] to \`${teamName}\` (Confidence: ${confidence})`
+    : isUnknownTeam
+      ? `*Needs manual triage* [${confidenceEmoji}] — no team label applied automatically`
+      : `*Suggested* [${confidenceEmoji}] for \`${teamName}\` (Confidence: ${confidence}) — no label applied automatically`;
+
+  const footerLine = applyLabel
+    ? `Your team was assigned automatically using :claude: analysis.\nIf the assignment is incorrect, please redirect by updating the \`team/xyz\` label or reaching out to #${fallbackChannel}.`
+    : isUnknownTeam
+      ? `No valid team could be determined automatically. Please assign a \`team/xyz\` label manually or reach out to #${fallbackChannel}.`
+      : 'This suggestion was produced using :claude: analysis but was not applied as a label due to low confidence.';
+
+  const safeTitle = singleLine(issue.title) || 'unknown';
+  const safeExplanation = singleLine(explanation) || 'No explanation provided';
+
+  return {
+    text: `Github Community Issue ${repo}#${issue.number} — ${teamName} (${confidence})`,
+    blocks: [
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `:githubstatus_partial_outage: *Github Community Issue* <${issue.html_url}|${repo}#${issue.number}>`,
+        },
+      },
+      {
+        type: 'section',
+        text: {
+          type: 'plain_text',
+          text: safeTitle,
+          emoji: false,
+        },
+      },
+      {
+        type: 'section',
+        text: {
+          type: 'mrkdwn',
+          text: `${assignmentLine}\n*Analysis:*`,
+        },
+      },
+      {
+        type: 'section',
+        text: {
+          type: 'plain_text',
+          text: safeExplanation,
+          emoji: false,
+        },
+      },
+      {
+        type: 'context',
+        elements: [
+          {
+            type: 'mrkdwn',
+            text: footerLine,
+          },
+        ],
+      },
+    ],
+  };
 }
 
 function parseClaudeText(text) {
@@ -124,6 +181,7 @@ function makeFallbackOutputs(fallbackChannel, explanation) {
     team: 'unknown',
     slack: fallbackChannel,
     confidence: 'LOW',
+    apply_label: 'false',
     explanation,
     issue_number: 'unknown',
     issue_title: 'unknown',
@@ -165,13 +223,16 @@ function buildTriageOutputs({
     ? parsed.confidence.toUpperCase()
     : 'LOW';
 
+  const applyLabel = team !== 'unknown' && confidence !== 'LOW';
+
   return {
     team,
     slack,
     confidence,
+    apply_label: applyLabel ? 'true' : 'false',
     explanation: sanitizeExplanation(parsed.explanation),
     issue_number: singleLine(issueDetails.number ?? 'unknown'),
-    issue_title: sanitizeSlack(issueDetails.title ?? 'unknown'),
+    issue_title: singleLine(issueDetails.title ?? 'unknown'),
     issue_url: singleLine(issueDetails.url ?? 'unknown'),
   };
 }
@@ -188,12 +249,12 @@ function appendGithubOutputs(outputs, outputPath = process.env.GITHUB_OUTPUT) {
 
 module.exports = {
   appendGithubOutputs,
+  buildSlackMessage,
   buildTriageOutputs,
   extractTeamLabelsFromCodeowners,
   hasCanary,
   hasToken,
   parseClaudeText,
   sanitizeExplanation,
-  sanitizeSlack,
   slackMapContainsChannel,
 };
