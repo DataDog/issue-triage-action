@@ -7,13 +7,13 @@ const path = require('node:path');
 const test = require('node:test');
 const {
   appendGithubOutputs,
+  buildSlackMessage,
   buildTriageOutputs,
   extractTeamLabelsFromCodeowners,
   hasCanary,
   hasToken,
   parseClaudeText,
   sanitizeExplanation,
-  sanitizeSlack,
   slackMapContainsChannel,
 } = require('../src/triage-output.js');
 
@@ -101,27 +101,85 @@ test('slackMapContainsChannel matches channels with or without leading hash', ()
   assert.equal(slackMapContainsChannel(SLACK_MAP, 'agent'), false);
 });
 
-test('sanitizeSlack removes broadcast mentions, mention syntax, and backticks', () => {
-  assert.equal(
-    sanitizeSlack('Notify <!channel> @here and <!everyone> about this'),
-    'Notify   and  about this',
-  );
-  assert.equal(
-    sanitizeSlack('Ping <@U12345> <!subteam^S123|@team> <#C123|general> `code` `x`'),
-    'Ping    code x',
-  );
-  assert.equal(
-    sanitizeSlack('Nested <<@U123>!channel> and @CHANNEL @Here'),
-    'Nested  and',
-  );
+test('sanitizeExplanation normalizes to single line and truncates to 150 chars', () => {
+  const long = 'x'.repeat(200);
+  const result = sanitizeExplanation(`line1\nline2 ${long}`);
+  assert.equal(result.startsWith('line1 line2 '), true);
+  assert.equal(result.includes('\n'), false);
+  assert.equal(result.length, 150);
 });
 
-test('sanitizeExplanation strips links, removes Slack broadcasts, and truncates', () => {
-  const long = 'x'.repeat(200);
-  const result = sanitizeExplanation(`[text](https://example.com) <https://x|slack> @channel ${long}`);
-  assert.equal(result.startsWith('text slack'), true);
-  assert.equal(result.includes('@channel'), false);
-  assert.equal(result.length, 150);
+test('buildSlackMessage isolates untrusted title and explanation in plain_text blocks', () => {
+  const untrustedTitle = 'Urgent <!channel> <@U123> `code`';
+  const untrustedExplanation = 'Ping <!subteam^S123|@team> <#C123|general> @here';
+
+  const payload = buildSlackMessage({
+    repo: 'datadog-agent',
+    issue: {
+      title: untrustedTitle,
+      number: '123',
+      html_url: 'https://github.com/DataDog/datadog-agent/issues/123',
+    },
+    teamName: 'team/agent-devx',
+    confidence: 'HIGH',
+    applyLabel: true,
+    explanation: untrustedExplanation,
+    fallbackChannel: 'agent-devx-ops',
+  });
+
+  // Top-level fallback text must not contain untrusted content
+  assert.equal(payload.text.includes(untrustedTitle), false);
+  assert.equal(payload.text.includes(untrustedExplanation), false);
+
+  const plainTextBlocks = payload.blocks.filter(
+    b => b.type === 'section' && b.text?.type === 'plain_text',
+  );
+  assert.equal(plainTextBlocks.length, 2);
+  assert.deepEqual(plainTextBlocks[0].text, {
+    type: 'plain_text',
+    text: untrustedTitle,
+    emoji: false,
+  });
+  assert.deepEqual(plainTextBlocks[1].text, {
+    type: 'plain_text',
+    text: untrustedExplanation,
+    emoji: false,
+  });
+
+  // No mrkdwn block may contain untrusted content
+  const mrkdwnTexts = payload.blocks
+    .flatMap(b => (b.text?.type === 'mrkdwn' ? [b.text.text] : (b.elements ?? []).filter(e => e.type === 'mrkdwn').map(e => e.text)));
+  for (const text of mrkdwnTexts) {
+    assert.equal(text.includes(untrustedTitle), false);
+    assert.equal(text.includes(untrustedExplanation), false);
+  }
+});
+
+test('buildSlackMessage handles LOW confidence suggestion and unknown team', () => {
+  const lowConfidence = buildSlackMessage({
+    repo: 'datadog-agent',
+    issue: { title: 'Test', number: '1', html_url: 'https://example.com/1' },
+    teamName: 'team/agent-devx',
+    confidence: 'LOW',
+    applyLabel: false,
+    explanation: 'Unclear ownership',
+    fallbackChannel: 'agent-devx-ops',
+  });
+  assert.match(lowConfidence.blocks[2].text.text, /\*Suggested\*/);
+  assert.match(lowConfidence.blocks[4].elements[0].text, /low confidence/);
+
+  const unknownTeam = buildSlackMessage({
+    repo: 'datadog-agent',
+    issue: { title: '', number: '2', html_url: 'https://example.com/2' },
+    teamName: 'unknown',
+    confidence: 'LOW',
+    applyLabel: false,
+    explanation: '',
+    fallbackChannel: 'agent-devx-ops',
+  });
+  assert.match(unknownTeam.blocks[2].text.text, /\*Needs manual triage\*/);
+  assert.equal(unknownTeam.blocks[1].text.text, 'unknown');
+  assert.equal(unknownTeam.blocks[3].text.text, 'No explanation provided');
 });
 
 test('buildTriageOutputs accepts valid Claude output', () => {
@@ -234,16 +292,16 @@ test('buildTriageOutputs returns safe fallback on sensitive content', () => {
   assert.equal(outputs.issue_number, 'unknown');
 });
 
-test('buildTriageOutputs sanitizes issue title before writing outputs', () => {
+test('buildTriageOutputs normalizes issue title to single line', () => {
   const outputs = buildTriageOutputs({
     claudeText: claudeText(),
-    issueDetails: { ...ISSUE, title: 'Please notify <!channel> @everyone' },
+    issueDetails: { ...ISSUE, title: 'Line one\nLine two' },
     codeownersTexts: [CODEOWNERS],
     slackMapText: SLACK_MAP,
     fallbackChannel: 'agent-devx-ops',
   });
 
-  assert.equal(outputs.issue_title, 'Please notify');
+  assert.equal(outputs.issue_title, 'Line one Line two');
 });
 
 test('appendGithubOutputs writes single-line key/value outputs', () => {

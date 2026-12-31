@@ -8,7 +8,7 @@ The workflow runs in three sequential jobs, split so the AI step holds no write 
 
 1. **prepare** (`issues: write`) — Adds `pending`/`oss/0` labels, fetches issue details, checks for secrets in the issue content, and uploads a sanitised `issue_details.json` artifact.
 2. **analyse** (read-only, **no** `issues: write`) — Downloads the artifact, checks out the calling repo without persisted credentials, runs Claude Code through the base action with read-only tools and no GitHub token, and uploads the validated `claude.txt` output as an artifact. The AI cannot modify the issue.
-3. **post** (`issues: write`) — Never runs the AI. Re-downloads the pristine artifacts, re-scans the AI output for secrets/prompt-injection, validates the chosen team against CODEOWNERS and the channel against the Slack map, sanitises Slack mentions and backticks out of the message, then applies the `team/` label (unless confidence is `LOW`) and sends the Slack message.
+3. **post** (`issues: write`) — Never runs the AI. Re-downloads the pristine artifacts, re-scans the AI output for secrets/prompt-injection, validates the chosen team against CODEOWNERS and the channel against the Slack map, then applies the `team/` label (unless confidence is `LOW`) and sends a Block Kit Slack message with untrusted fields (`issue.title`, `explanation`) isolated in `plain_text` blocks.
 
 ## Usage
 
